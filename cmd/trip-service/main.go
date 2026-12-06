@@ -26,18 +26,6 @@ func main() {
 	}
 	defer app.Pool.Close()
 
-	defer func() {
-		if err := app.TracerShutdown(context.Background()); err != nil {
-			app.Logger.Error("ошибка остановки OpenTelemetry", "error", err)
-		}
-	}()
-
-	defer func() {
-		if err := app.MeterShutdown(context.Background()); err != nil {
-			app.Logger.Error("ошибка остановки OpenTelemetry metrics", "error", err)
-		}
-	}()
-
 	app.Logger.Info("HTTP сервер запускается", "addr", cfg.HTTP.Addr)
 
 	server := &http.Server{
@@ -77,6 +65,13 @@ func main() {
 		app.Logger.Error("ошибка остановки HTTP-сервера", "error", err)
 	}
 	app.StopBackground(shutdownCtx)
+
+	if err := app.MeterShutdown(shutdownCtx); err != nil {
+		app.Logger.Error("ошибка остановки OpenTelemetry metrics", "error", err)
+	}
+	if err := app.TracerShutdown(shutdownCtx); err != nil {
+		app.Logger.Error("ошибка остановки OpenTelemetry", "error", err)
+	}
 
 	app.Logger.Info("HTTP-сервер остановлен")
 }
