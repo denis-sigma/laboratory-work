@@ -21,6 +21,7 @@ import (
 	tripv1 "github.com/denis-sigma/laboratory-work/internal/generated/trip/v1"
 	grpcmiddleware "github.com/denis-sigma/laboratory-work/internal/grpc/middleware"
 	tripgrpc "github.com/denis-sigma/laboratory-work/internal/grpc/trip"
+	"github.com/denis-sigma/laboratory-work/internal/grpc/trip/watchpositions"
 	eventkafka "github.com/denis-sigma/laboratory-work/internal/infra/kafka"
 	postgres "github.com/denis-sigma/laboratory-work/internal/infra/postgres"
 	transaction "github.com/denis-sigma/laboratory-work/internal/infra/postgres/transaction"
@@ -34,15 +35,16 @@ import (
 )
 
 type Container struct {
-	Pool           *pgxpool.Pool
-	Handler        http.Handler
-	GRPCServer     *grpc.Server
-	Logger         *slog.Logger
-	TracerShutdown func(context.Context) error
-	MeterShutdown  func(context.Context) error
-	StopBackground func(context.Context)
-	PushClose      func() error
-	EventsClose    func() error
+	Pool                 *pgxpool.Pool
+	Handler              http.Handler
+	GRPCServer           *grpc.Server
+	Logger               *slog.Logger
+	TracerShutdown       func(context.Context) error
+	MeterShutdown        func(context.Context) error
+	StopBackground       func(context.Context)
+	PushClose            func() error
+	EventsClose          func() error
+	ClosePositionStreams func()
 }
 
 func New(ctx context.Context, cfg config.Config) (*Container, error) {
@@ -95,12 +97,14 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		cfg.Database.QueryTimeout,
 	)
 
+	positionHub := watchpositions.NewHub(16)
 	tripService := usecase.NewService(
 		tripRepository,
 		txManager,
 		tripMetrics,
 		contextLogger,
 		eventProducer,
+		positionHub,
 	)
 
 	positionQueue := positions.NewQueue(cfg.PositionQueueSize)
@@ -194,6 +198,7 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 		),
 		grpc.ChainStreamInterceptor(
 			grpcmiddleware.StreamTracing(),
+			grpcmiddleware.StreamMetrics(),
 			grpcmiddleware.StreamLogging(logger),
 			grpcmiddleware.StreamRecovery(logger),
 		),
@@ -201,18 +206,21 @@ func New(ctx context.Context, cfg config.Config) (*Container, error) {
 	healthServer := health.NewServer()
 	healthServer.SetServingStatus(tripv1.TripService_ServiceDesc.ServiceName, grpc_health_v1.HealthCheckResponse_SERVING) //nolint:forbidigo // required by generated gRPC API.
 	grpc_health_v1.RegisterHealthServer(grpcServer, healthServer)                                                         //nolint:forbidigo // required by generated gRPC API.
-	tripv1.RegisterTripServiceServer(grpcServer, tripgrpc.NewServer(tripService, positionScanner))
+	tripServer := tripgrpc.NewServer(tripService, positionScanner)
+	tripServer.SetPositionHub(positionHub)
+	tripv1.RegisterTripServiceServer(grpcServer, tripServer)
 	reflection.Register(grpcServer)
 
 	return &Container{
-		Pool:           pool,
-		Handler:        recoveredHandler,
-		GRPCServer:     grpcServer,
-		Logger:         logger,
-		TracerShutdown: tracerShutdown,
-		MeterShutdown:  meterShutdown,
-		PushClose:      pushClient.Close,
-		EventsClose:    eventProducer.Close,
+		Pool:                 pool,
+		Handler:              recoveredHandler,
+		GRPCServer:           grpcServer,
+		Logger:               logger,
+		TracerShutdown:       tracerShutdown,
+		MeterShutdown:        meterShutdown,
+		PushClose:            pushClient.Close,
+		EventsClose:          eventProducer.Close,
+		ClosePositionStreams: positionHub.Close,
 		StopBackground: func(shutdownCtx context.Context) {
 			stopDeadline := context.AfterFunc(shutdownCtx, cancelConsumerWork)
 			defer stopDeadline()

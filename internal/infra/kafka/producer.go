@@ -66,7 +66,7 @@ func (p *Producer) PublishTripCompleted(ctx context.Context, tripID, userID, dri
 	if err != nil {
 		return fmt.Errorf("marshal trip completed event: %w", err)
 	}
-	err = p.writer.WriteMessages(publishCtx, segmentkafka.Message{
+	err = telemetry.PublishKafka(publishCtx, p.writer, p.topic, segmentkafka.Message{
 		Key: []byte(tripID.String()), Value: payload,
 		Headers: []segmentkafka.Header{
 			{Key: "event_type", Value: []byte(event.EventType)},

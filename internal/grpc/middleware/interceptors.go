@@ -8,9 +8,12 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	otelcodes "go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
 	grpccodes "google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+
+	"github.com/denis-sigma/laboratory-work/internal/infra/telemetry"
 )
 
 func Recovery(logger *slog.Logger) grpc.UnaryServerInterceptor {
@@ -64,7 +67,7 @@ func StreamLogging(logger *slog.Logger) grpc.StreamServerInterceptor {
 
 func Tracing() grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-		ctx, span := otel.Tracer("tripgo/grpc").Start(ctx, info.FullMethod)
+		ctx, span := otel.Tracer("tripgo/grpc").Start(telemetry.ExtractGRPC(ctx), info.FullMethod, trace.WithSpanKind(trace.SpanKindServer))
 		defer span.End()
 		span.SetAttributes(attribute.String("rpc.method", info.FullMethod))
 		result, err := handler(ctx, req)
@@ -78,7 +81,7 @@ func Tracing() grpc.UnaryServerInterceptor {
 
 func StreamTracing() grpc.StreamServerInterceptor {
 	return func(srv any, stream grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-		ctx, span := otel.Tracer("tripgo/grpc").Start(stream.Context(), info.FullMethod)
+		ctx, span := otel.Tracer("tripgo/grpc").Start(telemetry.ExtractGRPC(stream.Context()), info.FullMethod, trace.WithSpanKind(trace.SpanKindServer))
 		defer span.End()
 		span.SetAttributes(attribute.String("rpc.method", info.FullMethod))
 		err := handler(srv, &contextStream{ServerStream: stream, ctx: ctx})

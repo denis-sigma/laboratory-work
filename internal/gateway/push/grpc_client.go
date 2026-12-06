@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	pushv1 "github.com/denis-sigma/laboratory-work/internal/generated/push/v1"
+	"github.com/denis-sigma/laboratory-work/internal/infra/telemetry"
 )
 
 type GRPCClient struct {
@@ -27,7 +28,10 @@ type GRPCClient struct {
 }
 
 func NewGRPCClient(addr string, timeout time.Duration, loggers ...*slog.Logger) (*GRPCClient, error) {
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := grpc.NewClient(addr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithUnaryInterceptor(telemetry.GRPCClientTracing),
+	)
 	if err != nil {
 		return nil, fmt.Errorf("connect Push Service: %w", err)
 	}

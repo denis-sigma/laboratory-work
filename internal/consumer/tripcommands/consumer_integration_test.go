@@ -14,11 +14,18 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	segmentkafka "github.com/segmentio/kafka-go"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
+	"go.opentelemetry.io/otel/sdk/resource"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/denis-sigma/laboratory-work/internal/config"
 	domain "github.com/denis-sigma/laboratory-work/internal/domain/trip"
 	postgres "github.com/denis-sigma/laboratory-work/internal/infra/postgres"
 	"github.com/denis-sigma/laboratory-work/internal/infra/postgres/transaction"
+	"github.com/denis-sigma/laboratory-work/internal/infra/telemetry"
 	"github.com/denis-sigma/laboratory-work/internal/repository/commands"
 	repositorytrip "github.com/denis-sigma/laboratory-work/internal/repository/trip"
 	usecase "github.com/denis-sigma/laboratory-work/internal/usecase/trip"
@@ -33,6 +40,7 @@ func TestConsumerKafkaToPostgres(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
+	recorder := recordKafkaTrace(t, ctx)
 
 	const queryTimeout = 3 * time.Second
 	pool, err := postgres.NewPool(ctx, config.DatabaseConfig{
@@ -124,7 +132,7 @@ func TestConsumerKafkaToPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := writer.WriteMessages(ctx, segmentkafka.Message{
+	if err := telemetry.PublishKafka(ctx, writer, topic, segmentkafka.Message{
 		Key: []byte(driverID.String()), Value: payload,
 		Headers: []segmentkafka.Header{{Key: testContentType, Value: []byte("application/json")}},
 	}); err != nil {
@@ -155,4 +163,65 @@ func TestConsumerKafkaToPostgres(t *testing.T) {
 		case <-ticker.C:
 		}
 	}
+	for {
+		if id, ok := kafkaTraceChain(recorder.Ended()); ok {
+			t.Logf("Kafka publish → consume → PostgreSQL trace_id=%s", id)
+			return
+		}
+		select {
+		case <-pollCtx.Done():
+			t.Fatal("Kafka publish, consume and PostgreSQL spans were not linked")
+		case <-ticker.C:
+		}
+	}
+}
+
+func recordKafkaTrace(t *testing.T, ctx context.Context) *tracetest.SpanRecorder {
+	t.Helper()
+	recorder := tracetest.NewSpanRecorder()
+	opts := []sdktrace.TracerProviderOption{sdktrace.WithSpanProcessor(recorder)}
+	if os.Getenv("TRIPGO_TEST_EXPORT_TRACES") == "1" {
+		exporter, err := otlptracehttp.New(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts = append(opts, sdktrace.WithBatcher(exporter),
+			sdktrace.WithResource(resource.Environment()))
+	}
+	previous := otel.GetTracerProvider()
+	provider := sdktrace.NewTracerProvider(opts...)
+	otel.SetTracerProvider(provider)
+	t.Cleanup(func() {
+		otel.SetTracerProvider(previous)
+		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := provider.Shutdown(closeCtx); err != nil {
+			t.Errorf("close trace provider: %v", err)
+		}
+	})
+	return recorder
+}
+
+func kafkaTraceChain(spans []sdktrace.ReadOnlySpan) (trace.TraceID, bool) {
+	var publish, consume sdktrace.ReadOnlySpan
+	for _, span := range spans {
+		switch span.Name() {
+		case "publish":
+			publish = span
+		case "consume":
+			consume = span
+		}
+	}
+	if publish == nil || consume == nil ||
+		consume.Parent().SpanID() != publish.SpanContext().SpanID() || !consume.Parent().IsRemote() {
+		return trace.TraceID{}, false
+	}
+	traceID := publish.SpanContext().TraceID()
+	for _, span := range spans {
+		if span.Name() == "INSERT" && span.InstrumentationScope().Name == "github.com/exaring/otelpgx" &&
+			span.SpanContext().TraceID() == traceID && span.Parent().SpanID() == consume.SpanContext().SpanID() {
+			return traceID, true
+		}
+	}
+	return trace.TraceID{}, false
 }

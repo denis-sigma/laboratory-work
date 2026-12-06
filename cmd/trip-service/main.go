@@ -97,6 +97,7 @@ func main() {
 }
 
 func shutdown(ctx context.Context, server *http.Server, app *container.Container) {
+	app.ClosePositionStreams()
 	var servers sync.WaitGroup
 	servers.Go(func() {
 		if err := server.Shutdown(ctx); err != nil {

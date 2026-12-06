@@ -266,6 +266,35 @@ make test-integration
 make lint
 ```
 
+### Задания со звёздочкой
+
+- `WatchTripPositions` открывает gRPC-поток новых координат активной поездки.
+  Подписчики получают точки после сохранения через HTTP или gRPC. Историю
+  можно получить через `ListPositions`. Для каждого подписчика выделена
+  очередь из 16 точек. При переполнении поток завершается с
+  `RESOURCE_EXHAUSTED`. Завершение поездки и остановка сервиса закрывают
+  потоки штатно. Отмена запроса снимает подписку.
+- gRPC принимает и передаёт W3C TraceContext через метаданные. Kafka producer
+  передаёт контекст через заголовки сообщения, consumer извлекает его перед
+  обработкой. Интеграционный тест публикует команду в отдельный топик и проверяет
+  цепочку `publish → consume → PostgreSQL` с одним `trace_id`.
+
+Открыть подписку на существующую активную поездку:
+
+```bash
+grpcurl -plaintext -d '{"trip_id":"<UUID поездки>"}' \
+  localhost:9091 tripgo.trip.v1.TripService/WatchTripPositions
+```
+
+Для просмотра тестового трейса в Jaeger запустите в окружении ЛР4:
+
+```bash
+TRIPGO_TEST_EXPORT_TRACES=1 GOFLAGS="-count=1 -v" make test-integration
+```
+
+Найдите в выводе теста `TestConsumerKafkaToPostgres` строку с `trace_id`
+и откройте этот трейс в Jaeger.
+
 Дополнительно вручную проверены:
 
 - gRPC reflection и вызов `TripService/CreateTrip`;

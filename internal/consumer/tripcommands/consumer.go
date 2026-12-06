@@ -190,6 +190,8 @@ func (c *Consumer) runReader(ctx, workCtx context.Context) {
 }
 
 func (c *Consumer) handleMessage(ctx context.Context, message segmentkafka.Message) bool {
+	ctx, span := telemetry.StartKafkaConsume(ctx, message)
+	defer span.End()
 	workCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	processErr := c.process(workCtx, message)
@@ -198,10 +200,12 @@ func (c *Consumer) handleMessage(ctx context.Context, message segmentkafka.Messa
 	case errors.Is(processErr, commands.ErrDuplicate):
 		result = "duplicate"
 	case processErr != nil:
+		telemetry.RecordSpanError(span, processErr)
 		dlqCtx, dlqCancel := context.WithTimeout(ctx, 2*time.Second)
 		dlqErr := c.writeDLQ(dlqCtx, message, processErr)
 		dlqCancel()
 		if dlqErr != nil {
+			telemetry.RecordSpanError(span, dlqErr)
 			c.logDLQError(message, processErr, dlqErr)
 			return false
 		}
@@ -211,6 +215,7 @@ func (c *Consumer) handleMessage(ctx context.Context, message segmentkafka.Messa
 	commitCtx, commitCancel := context.WithTimeout(ctx, 2*time.Second)
 	defer commitCancel()
 	if err := c.reader.CommitMessages(commitCtx, message); err != nil {
+		telemetry.RecordSpanError(span, err)
 		c.logError("ошибка commit Kafka offset", err)
 		return false
 	}

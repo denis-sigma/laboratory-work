@@ -12,6 +12,7 @@ import (
 	"github.com/denis-sigma/laboratory-work/internal/grpc/trip/finishtrip"
 	"github.com/denis-sigma/laboratory-work/internal/grpc/trip/gettrip"
 	"github.com/denis-sigma/laboratory-work/internal/grpc/trip/listpositions"
+	"github.com/denis-sigma/laboratory-work/internal/grpc/trip/watchpositions"
 	usecase "github.com/denis-sigma/laboratory-work/internal/usecase/trip"
 )
 
@@ -29,6 +30,18 @@ type Server struct {
 	tripv1.UnimplementedTripServiceServer
 	service   Service
 	canceller PositionCanceller
+	positions *watchpositions.Hub
+}
+
+func (s *Server) SetPositionHub(hub *watchpositions.Hub) {
+	s.positions = hub
+}
+
+func (s *Server) WatchTripPositions(req *tripv1.WatchTripPositionsRequest, stream tripv1.TripService_WatchTripPositionsServer) error {
+	if s.positions == nil {
+		return s.UnimplementedTripServiceServer.WatchTripPositions(req, stream)
+	}
+	return watchpositions.Handle(s.service, s.positions, req, stream)
 }
 
 func NewServer(service Service, cancellers ...PositionCanceller) *Server {

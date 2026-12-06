@@ -17,6 +17,13 @@ type Service struct {
 	metrics    Metrics
 	logger     Logger
 	publisher  EventPublisher
+	positions  PositionEvents
+}
+
+// PositionEvents receives notifications after a successful database transaction.
+type PositionEvents interface {
+	PublishPosition(domain.Position)
+	FinishTrip(uuid.UUID)
 }
 
 type EventPublisher interface {
@@ -31,12 +38,15 @@ func NewService(
 ) *Service {
 	var logger Logger
 	var publisher EventPublisher
+	var positions PositionEvents
 	for _, dependency := range dependencies {
 		switch value := dependency.(type) {
 		case Logger:
 			logger = value
 		case EventPublisher:
 			publisher = value
+		case PositionEvents:
+			positions = value
 		}
 	}
 	return &Service{
@@ -45,6 +55,7 @@ func NewService(
 		metrics:    metrics,
 		logger:     logger,
 		publisher:  publisher,
+		positions:  positions,
 	}
 }
 
@@ -150,6 +161,9 @@ func (s *Service) Finish(
 	if s.metrics != nil {
 		s.metrics.TripsCompleted(ctx)
 	}
+	if s.positions != nil {
+		s.positions.FinishTrip(id)
+	}
 	if s.logger != nil {
 		s.logger.InfoContext(ctx, "поездка завершена", "trip_id", result.ID.String())
 	}
@@ -186,6 +200,9 @@ func (s *Service) SavePosition(
 	}
 	if s.metrics != nil {
 		s.metrics.PositionsSaved(ctx)
+	}
+	if s.positions != nil {
+		s.positions.PublishPosition(result)
 	}
 
 	return result, nil
