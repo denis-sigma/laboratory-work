@@ -2,6 +2,8 @@ package trip
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,27 +16,40 @@ type Service struct {
 	txManager  TxManager
 	metrics    Metrics
 	logger     Logger
+	publisher  EventPublisher
+}
+
+type EventPublisher interface {
+	PublishTripCompleted(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, int64, time.Time, time.Time) error
 }
 
 func NewService(
 	repository TripRepository,
 	txManager TxManager,
 	metrics Metrics,
-	loggers ...Logger,
+	dependencies ...any,
 ) *Service {
 	var logger Logger
-	if len(loggers) > 0 {
-		logger = loggers[0]
+	var publisher EventPublisher
+	for _, dependency := range dependencies {
+		switch value := dependency.(type) {
+		case Logger:
+			logger = value
+		case EventPublisher:
+			publisher = value
+		}
 	}
 	return &Service{
 		repository: repository,
 		txManager:  txManager,
 		metrics:    metrics,
 		logger:     logger,
+		publisher:  publisher,
 	}
 }
 
 type CreateTripInput struct {
+	TripID     uuid.UUID
 	UserID     uuid.UUID
 	DriverID   uuid.UUID
 	StartPoint domain.Coordinates
@@ -48,14 +63,36 @@ type SavePositionInput struct {
 	RecordedAt  time.Time
 }
 
+func (input CreateTripInput) Validate() error {
+	switch {
+	case input.UserID == uuid.Nil:
+		return errors.New("user_id обязателен")
+	case input.DriverID == uuid.Nil:
+		return errors.New("driver_id обязателен")
+	case input.Price < 0:
+		return errors.New("цена не может быть отрицательной")
+	}
+	if err := input.StartPoint.Validate(); err != nil {
+		return fmt.Errorf("start_point: %w", err)
+	}
+	if err := input.EndPoint.Validate(); err != nil {
+		return fmt.Errorf("end_point: %w", err)
+	}
+	return nil
+}
+
 func (s *Service) Create(
 	ctx context.Context,
 	input CreateTripInput,
 ) (domain.Trip, error) {
 	now := time.Now().UTC()
 
+	tripID := input.TripID
+	if tripID == uuid.Nil {
+		tripID = uuid.New()
+	}
 	result := domain.Trip{
-		ID:         uuid.New(),
+		ID:         tripID,
 		UserID:     input.UserID,
 		DriverID:   input.DriverID,
 		StartPoint: input.StartPoint,
@@ -115,6 +152,11 @@ func (s *Service) Finish(
 	}
 	if s.logger != nil {
 		s.logger.InfoContext(ctx, "поездка завершена", "trip_id", result.ID.String())
+	}
+	if s.publisher != nil && result.FinishedAt != nil {
+		if err := s.publisher.PublishTripCompleted(ctx, result.ID, result.UserID, result.DriverID, result.Price, result.StartedAt, *result.FinishedAt); err != nil && s.logger != nil {
+			s.logger.ErrorContext(ctx, "ошибка публикации события завершения поездки", "trip_id", result.ID.String(), "error", err)
+		}
 	}
 
 	return result, nil

@@ -34,7 +34,7 @@ func TestValidateCreateTrip(t *testing.T) {
 			Price: 1450,
 		}
 
-		if err := validateCreateTrip(body); err != nil {
+		if err := createTripInput(body).Validate(); err != nil {
 			t.Fatalf("ожидалась успешная валидация, получена ошибка: %v", err)
 		}
 	})
@@ -54,7 +54,7 @@ func TestValidateCreateTrip(t *testing.T) {
 			Price: -1,
 		}
 
-		if err := validateCreateTrip(body); err == nil {
+		if err := createTripInput(body).Validate(); err == nil {
 			t.Fatal("ожидалась ошибка для отрицательной цены")
 		}
 	})
@@ -73,7 +73,7 @@ func TestValidateCreateTrip(t *testing.T) {
 			Price: 1450,
 		}
 
-		if err := validateCreateTrip(body); err == nil {
+		if err := createTripInput(body).Validate(); err == nil {
 			t.Fatal("ожидалась ошибка для пустого user_id")
 		}
 	})
@@ -92,7 +92,7 @@ func TestValidateCreateTrip(t *testing.T) {
 			Price: 1450,
 		}
 
-		if err := validateCreateTrip(body); err == nil {
+		if err := createTripInput(body).Validate(); err == nil {
 			t.Fatal("ожидалась ошибка для пустого driver_id")
 		}
 	})
@@ -112,7 +112,7 @@ func TestValidateCreateTrip(t *testing.T) {
 			Price: 1450,
 		}
 
-		if err := validateCreateTrip(body); err == nil {
+		if err := createTripInput(body).Validate(); err == nil {
 			t.Fatal("ожидалась ошибка для недопустимой широты")
 		}
 	})
@@ -132,7 +132,7 @@ func TestValidateCreateTrip(t *testing.T) {
 			Price: 1450,
 		}
 
-		if err := validateCreateTrip(body); err == nil {
+		if err := createTripInput(body).Validate(); err == nil {
 			t.Fatal("ожидалась ошибка для недопустимой долготы")
 		}
 	})

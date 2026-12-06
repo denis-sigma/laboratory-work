@@ -169,6 +169,111 @@ tripgo_trips_created_total
 tripgo_trips_completed_total
 ```
 
+## Дополнение по ЛР4: контракт и обработка ошибок
+
+### Маппинг ошибок
+
+| Доменная ошибка | gRPC-код | HTTP-код |
+| --- | --- | --- |
+| `ErrTripNotFound` | `NOT_FOUND` | `404` |
+| `ErrTripCompleted` | `FAILED_PRECONDITION` | `409` |
+| `ErrDriverBusy` | `ALREADY_EXISTS` | `409` |
+| ошибка валидации входа | `INVALID_ARGUMENT` | `400` |
+| прочая ошибка | `INTERNAL` | `500` |
+
+### Kafka headers и обработка consumer
+
+Producer `trip.events.v1` публикует JSON с ключом `trip_id` и заголовками:
+
+```text
+event_type=trip.completed
+event_id=<UUID события>
+content-type=application/json
+```
+
+Consumer обрабатывает команды по следующей схеме:
+
+```text
+валидная команда
+  -> транзакция: trips + processed_commands
+  -> commit offset
+
+повторный command_id
+  -> result=duplicate
+  -> commit offset без DLQ
+
+битый JSON / невалидные поля / driver_busy / ошибка БД
+  -> запись в trip.commands.v1.dlq с шестью DLQ headers
+  -> commit offset только после успешной записи в DLQ
+```
+
+При сбое записи в DLQ или коммита оффсета reader переподключается и возобновляет
+чтение с подтверждённых оффсетов группы. Kafka может доставить ту же команду
+повторно. Уже созданная поездка защищена `processed_commands`, а после сбоя
+коммита записи в DLQ могут дублироваться.
+
+HTTP-клиент Push Service удалён. Сервис подключается через gRPC по
+`PUSH_GRPC_ADDR` и использует `PUSH_REQUEST_TIMEOUT`.
+
+### Где может потеряться событие
+
+Событие публикуется после успешного commit завершения поездки в PostgreSQL.
+Поэтому между commit транзакции `Finish` и `PublishTripCompleted` существует
+окно отказа: при падении процесса или недоступности Kafka поездка останется
+`completed` в базе, но событие не попадёт в `trip.events.v1`. Ошибка публикации
+логируется и отражается в метрике, но не откатывает завершение поездки.
+Надёжная повторная публикация решается transactional outbox в ЛР5.
+
+Для генерации нужен системный `protoc`. Команда устанавливает плагины и
+`mockgen` из версий в `go.mod`, затем генерирует protobuf, OpenAPI и моки.
+
+```bash
+make generate
+```
+
+## Лабораторная работа 4: gRPC и события
+
+В этой лабораторной работе добавлены:
+
+- protobuf-контракты для `TripService` и `PushService`;
+- gRPC API поездок: `CreateTrip`, `GetTrip`, `FinishTrip`, `AddPosition`, `ListPositions`;
+- gRPC interceptors для recovery, логирования, tracing и метрик;
+- gRPC-клиент Push Service без изменения интерфейса usecase;
+- публикация `TripCompletedEvent` в Kafka topic `trip.events.v1`;
+- consumer команд из `trip.commands.v1` с manual commit;
+- идемпотентность команд через таблицу `processed_commands`;
+- DLQ `trip.commands.v1.dlq` для невалидных и необработанных сообщений;
+- метрики публикации событий, обработки команд, задержки consumer и gRPC-запросов.
+
+### Kafka-контракт
+
+| Topic | Key | Consumer group | Назначение |
+| --- | --- | --- | --- |
+| `trip.events.v1` | `trip_id` | — | события завершения поездок |
+| `trip.commands.v1` | `driver_id` | `trip-service` | команды создания поездок |
+| `trip.commands.v1.dlq` | исходный key | — | сообщения с ошибкой обработки |
+
+Команда создаётся идемпотентно: запись в `processed_commands` и создание поездки выполняются в одной транзакции. Повторная команда не создаёт вторую поездку. После успешной обработки consumer фиксирует Kafka offset. Для DLQ сохраняются заголовки `dlq.reason`, `dlq.error`, `dlq.original_topic`, `dlq.original_partition`, `dlq.original_offset` и `dlq.occurred_at`.
+
+Публикация события выполняется после успешного завершения поездки. Ошибка публикации логируется и отражается в метриках, но не откатывает уже завершённую поездку.
+
+### Проверки ЛР4
+
+```bash
+make generate
+go test -race ./...
+make test-integration
+make lint
+```
+
+Дополнительно вручную проверены:
+
+- gRPC reflection и вызов `TripService/CreateTrip`;
+- сообщение о завершении поездки в `trip.events.v1`;
+- успешная обработка команды и запись в `processed_commands`;
+- повторная команда без создания дубликата;
+- отправка некорректной команды в `trip.commands.v1.dlq` с диагностическими заголовками.
+
 ### Лабораторная работа 3
 
 В проект добавлены координаты поездок, миграция `trip_positions`, атомарное сохранение
