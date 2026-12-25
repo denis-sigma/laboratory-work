@@ -4,12 +4,30 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"go.uber.org/mock/gomock"
 
 	domain "github.com/denis-sigma/laboratory-work/internal/domain/trip"
 )
+
+type publisherStub struct {
+	called int
+	args   []any
+	err    error
+}
+
+func (p *publisherStub) PublishTripCompleted(_ context.Context, tripID, userID, driverID uuid.UUID, price int64, startedAt, finishedAt time.Time) error {
+	p.called++
+	p.args = []any{tripID, userID, driverID, price, startedAt, finishedAt}
+	return p.err
+}
+
+type loggerStub struct{ errors int }
+
+func (l *loggerStub) InfoContext(context.Context, string, ...any)  {}
+func (l *loggerStub) ErrorContext(context.Context, string, ...any) { l.errors++ }
 
 func TestServiceCreate(t *testing.T) {
 	ctrl := gomock.NewController(t)
@@ -150,6 +168,58 @@ func TestServiceFinish(t *testing.T) {
 
 	if result.Status != domain.TripStatusCompleted {
 		t.Errorf("Status = %s, want %s", result.Status, domain.TripStatusCompleted)
+	}
+}
+
+func TestServiceFinishPublishesEvent(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	repository := NewMockTripRepository(ctrl)
+	txManager := NewMockTxManager(ctrl)
+	publisher := &publisherStub{}
+	service := NewService(repository, txManager, nil, publisher)
+
+	tripID, userID, driverID := uuid.New(), uuid.New(), uuid.New()
+	startedAt := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	finishedAt := startedAt.Add(20 * time.Minute)
+	finishedTrip := domain.Trip{ID: tripID, UserID: userID, DriverID: driverID, Price: 1450, StartedAt: startedAt, FinishedAt: &finishedAt, Status: domain.TripStatusCompleted}
+	repository.EXPECT().Finish(gomock.Any(), tripID, gomock.Any()).Return(finishedTrip, nil)
+	txManager.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) })
+
+	result, err := service.Finish(context.Background(), tripID)
+	if err != nil || result.ID != tripID {
+		t.Fatalf("Finish() = %v, %v", result, err)
+	}
+	if publisher.called != 1 {
+		t.Fatalf("PublishTripCompleted called %d times, want 1", publisher.called)
+	}
+	want := []any{tripID, userID, driverID, int64(1450), startedAt, finishedAt}
+	for i := range want {
+		if publisher.args[i] != want[i] {
+			t.Fatalf("publisher arg %d = %v, want %v", i, publisher.args[i], want[i])
+		}
+	}
+}
+
+func TestServiceFinishPublishErrorDoesNotFailFinish(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	repository := NewMockTripRepository(ctrl)
+	txManager := NewMockTxManager(ctrl)
+	logger := &loggerStub{}
+	publisher := &publisherStub{err: errors.New("kafka unavailable")}
+	service := NewService(repository, txManager, nil, publisher, logger)
+
+	tripID := uuid.New()
+	finishedAt := time.Now().UTC()
+	finishedTrip := domain.Trip{ID: tripID, Status: domain.TripStatusCompleted, FinishedAt: &finishedAt}
+	repository.EXPECT().Finish(gomock.Any(), tripID, gomock.Any()).Return(finishedTrip, nil)
+	txManager.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) })
+
+	result, err := service.Finish(context.Background(), tripID)
+	if err != nil || result.ID != tripID {
+		t.Fatalf("Finish() = %v, %v", result, err)
+	}
+	if logger.errors != 1 {
+		t.Fatalf("logger errors = %d, want 1", logger.errors)
 	}
 }
 

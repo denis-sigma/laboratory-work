@@ -12,13 +12,19 @@ type Config struct {
 	Database              DatabaseConfig
 	LogLevel              string
 	ShutdownTimeout       time.Duration
+	GRPCAddr              string
 	OTel                  OTelConfig
 	PositionCheckInterval time.Duration
 	PositionStaleAfter    time.Duration
 	PositionWorkers       int
 	PositionQueueSize     int
-	PushHTTPURL           string
+	PushGRPCAddr          string
 	PushRequestTimeout    time.Duration
+	BrokerBrokers         string
+	TripEventsTopic       string
+	TripCommandsTopic     string
+	TripCommandsDLQTopic  string
+	ConsumerGroup         string
 }
 
 type HTTPConfig struct {
@@ -63,6 +69,11 @@ func Load() (Config, error) {
 	}
 
 	cfg.ShutdownTimeout, err = parseDurationEnv("SHUTDOWN_TIMEOUT")
+	if err != nil {
+		return Config{}, err
+	}
+
+	cfg.GRPCAddr, err = requiredEnv("GRPC_ADDR")
 	if err != nil {
 		return Config{}, err
 	}
@@ -142,12 +153,33 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 
-	cfg.PushHTTPURL, err = requiredEnv("PUSH_HTTP_URL")
+	cfg.PushRequestTimeout, err = parseDurationEnv("PUSH_REQUEST_TIMEOUT")
 	if err != nil {
 		return Config{}, err
 	}
 
-	cfg.PushRequestTimeout, err = parseDurationEnv("PUSH_REQUEST_TIMEOUT")
+	cfg.PushGRPCAddr, err = requiredEnv("PUSH_GRPC_ADDR")
+	if err != nil {
+		return Config{}, err
+	}
+
+	cfg.BrokerBrokers, err = requiredEnv("BROKER_BROKERS")
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.TripEventsTopic, err = requiredEnv("TRIP_EVENTS_TOPIC")
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.TripCommandsTopic, err = requiredEnv("TRIP_COMMANDS_TOPIC")
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.TripCommandsDLQTopic, err = requiredEnv("TRIP_COMMANDS_DLQ_TOPIC")
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.ConsumerGroup, err = requiredEnv("CONSUMER_GROUP")
 	if err != nil {
 		return Config{}, err
 	}

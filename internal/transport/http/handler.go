@@ -7,11 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"time"
-
-	"github.com/google/uuid"
 
 	domain "github.com/denis-sigma/laboratory-work/internal/domain/trip"
 	"github.com/denis-sigma/laboratory-work/internal/generated"
@@ -117,34 +114,13 @@ func (h *Handler) CreateTrip(
 		return
 	}
 
-	if err := validateCreateTrip(body); err != nil {
-		writeProblem(
-			w,
-			r,
-			http.StatusBadRequest,
-			"invalid_request",
-			"Некорректный запрос",
-			err.Error(),
-		)
+	input := createTripInput(body)
+	if err := input.Validate(); err != nil {
+		writeProblem(w, r, http.StatusBadRequest, "invalid_request", "Некорректный запрос", err.Error())
 		return
 	}
 
-	result, err := h.service.Create(
-		r.Context(),
-		usecase.CreateTripInput{
-			UserID:   body.UserId,
-			DriverID: body.DriverId,
-			StartPoint: domain.Coordinates{
-				Latitude:  body.StartPoint.Latitude,
-				Longitude: body.StartPoint.Longitude,
-			},
-			EndPoint: domain.Coordinates{
-				Latitude:  body.EndPoint.Latitude,
-				Longitude: body.EndPoint.Longitude,
-			},
-			Price: body.Price,
-		},
-	)
+	result, err := h.service.Create(r.Context(), input)
 	if err != nil {
 		writeDomainError(w, r, err)
 		return
@@ -286,40 +262,13 @@ func (h *Handler) FinishTrip(
 	_ = json.NewEncoder(w).Encode(response)
 }
 
-func validateCreateTrip(body api.TripData) error {
-	if body.UserId == uuid.Nil {
-		return fmt.Errorf("user_id обязателен")
+func createTripInput(body api.TripData) usecase.CreateTripInput {
+	return usecase.CreateTripInput{
+		UserID: body.UserId, DriverID: body.DriverId,
+		StartPoint: domain.Coordinates{Latitude: body.StartPoint.Latitude, Longitude: body.StartPoint.Longitude},
+		EndPoint:   domain.Coordinates{Latitude: body.EndPoint.Latitude, Longitude: body.EndPoint.Longitude},
+		Price:      body.Price,
 	}
-
-	if body.DriverId == uuid.Nil {
-		return fmt.Errorf("driver_id обязателен")
-	}
-
-	if body.StartPoint.Latitude < -90 ||
-		body.StartPoint.Latitude > 90 {
-		return fmt.Errorf("широта начальной точки должна быть от -90 до 90")
-	}
-
-	if body.StartPoint.Longitude < -180 ||
-		body.StartPoint.Longitude > 180 {
-		return fmt.Errorf("долгота начальной точки должна быть от -180 до 180")
-	}
-
-	if body.EndPoint.Latitude < -90 ||
-		body.EndPoint.Latitude > 90 {
-		return fmt.Errorf("широта конечной точки должна быть от -90 до 90")
-	}
-
-	if body.EndPoint.Longitude < -180 ||
-		body.EndPoint.Longitude > 180 {
-		return fmt.Errorf("долгота конечной точки должна быть от -180 до 180")
-	}
-
-	if body.Price < 0 {
-		return fmt.Errorf("цена не может быть отрицательной")
-	}
-
-	return nil
 }
 
 func validateRequiredCreateTripFields(raw map[string]json.RawMessage) error {
@@ -525,28 +474,10 @@ func (h *Handler) ListTripPositions(
 	_ = json.NewEncoder(w).Encode(response)
 }
 
-func validatePosition(
-	body api.CreateTripPositionJSONRequestBody,
-) error {
-	latitude := body.Coordinates.Latitude
-	if math.IsNaN(latitude) || latitude < -90 || latitude > 90 {
-		return fmt.Errorf("широта должна быть от -90 до 90")
+func validatePosition(body api.CreateTripPositionJSONRequestBody) error {
+	coords := domain.Coordinates{Latitude: body.Coordinates.Latitude, Longitude: body.Coordinates.Longitude}
+	if err := coords.Validate(); err != nil {
+		return err
 	}
-
-	longitude := body.Coordinates.Longitude
-	if math.IsNaN(longitude) || longitude < -180 || longitude > 180 {
-		return fmt.Errorf("долгота должна быть от -180 до 180")
-	}
-
-	if body.RecordedAt.IsZero() {
-		return fmt.Errorf("recorded_at обязателен")
-	}
-
-	if body.RecordedAt.After(time.Now().Add(time.Minute)) {
-		return fmt.Errorf(
-			"recorded_at не может быть больше текущего времени более чем на минуту",
-		)
-	}
-
-	return nil
+	return domain.ValidateRecordedAt(body.RecordedAt, time.Now())
 }

@@ -57,6 +57,42 @@ func (mr *MockReadinessMockRecorder) Ping(arg0 any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Ping", reflect.TypeOf((*MockReadiness)(nil).Ping), arg0)
 }
 
+// MockPositionCanceller is a mock of PositionCanceller interface.
+type MockPositionCanceller struct {
+	ctrl     *gomock.Controller
+	recorder *MockPositionCancellerMockRecorder
+	isgomock struct{}
+}
+
+// MockPositionCancellerMockRecorder is the mock recorder for MockPositionCanceller.
+type MockPositionCancellerMockRecorder struct {
+	mock *MockPositionCanceller
+}
+
+// NewMockPositionCanceller creates a new mock instance.
+func NewMockPositionCanceller(ctrl *gomock.Controller) *MockPositionCanceller {
+	mock := &MockPositionCanceller{ctrl: ctrl}
+	mock.recorder = &MockPositionCancellerMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockPositionCanceller) EXPECT() *MockPositionCancellerMockRecorder {
+	return m.recorder
+}
+
+// Cancel mocks base method.
+func (m *MockPositionCanceller) Cancel(arg0 uuid.UUID) {
+	m.ctrl.T.Helper()
+	m.ctrl.Call(m, "Cancel", arg0)
+}
+
+// Cancel indicates an expected call of Cancel.
+func (mr *MockPositionCancellerMockRecorder) Cancel(arg0 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Cancel", reflect.TypeOf((*MockPositionCanceller)(nil).Cancel), arg0)
+}
+
 // MockTripService is a mock of TripService interface.
 type MockTripService struct {
 	ctrl     *gomock.Controller
